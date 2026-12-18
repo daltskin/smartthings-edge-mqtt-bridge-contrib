@@ -1,0 +1,11 @@
+name: washer-mirror
+components:
+  - id: main
+    capabilities:
+      - id: advancelegend34283.washerMirror
+        version: 1
+    categories:
+      - name: Others
+metadata:
+  vid: 8beb9795-79f8-3a28-b932-a6675d7e2523
+  mnmn: SmartThingsCommunity

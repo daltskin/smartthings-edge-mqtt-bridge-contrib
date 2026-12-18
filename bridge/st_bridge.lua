@@ -311,7 +311,8 @@ local function on_message(topic, payload)
   end
   local dev_id, comp_id, cap_id, command = topic:match("^" .. CMD .. "/([^/]+)/([^/]+)/([^/]+)/([^/]+)$")
   if not dev_id then return end
-  if cap_id == ha.STHM_CAP then return end -- mirrors STHM, set only by the SmartThings rules
+  -- mirrors (STHM, washer) are set only by the SmartThings rules
+  if cap_id == ha.STHM_CAP or cap_id == ha.WASHER_CAP then return end
   local device = bridge.devices[dev_id]
   if not device then return end -- belongs to another bridged driver
   local cmd_name, args = parse_args(cap_id, command, payload)
@@ -350,7 +351,10 @@ local function on_message(topic, payload)
       if now ~= want then
         log.warn(string.format("[st_bridge] %s: %s.%s had no effect in %ds (switch=%s), sending again",
           tostring(device.label), cap_id, tostring(cmd_name), CMD_VERIFY_S, tostring(now)))
-        dispatch(cap_command)
+        -- a fresh table: the lib converted the first one's positional args to named ones in place
+        -- (validate_and_normalize_command), dispatching it again would arrive without arguments
+        -- (setLevel: level = nil -> "attempt to compare nil with number" in the driver)
+        dispatch({ component = comp_id, capability = cap_id, command = cmd_name, args = args })
       end
     end)
   end

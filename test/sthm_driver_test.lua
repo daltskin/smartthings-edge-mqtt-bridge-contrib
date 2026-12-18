@@ -45,4 +45,22 @@ req("disarm", "1"); req("disarm", "2"); req("disarm", "3")
 assert(req("disarm", "1234") == "rejected", "lockout")
 now = now + 301
 assert(req("disarm", "1234") == "disarm", "lockout expires")
+-- PIN seen once (init / settings change) is remembered when the preferences later come without it
+local life = template.lifecycle_handlers
+function dev:online() end
+life.infoChanged(nil, dev)
+assert(dev._f.disarm_pin == "1234", "PIN remembered on settings change")
+dev.preferences = {}
+life.init(nil, dev)
+assert(req("disarm", "1234") == "disarm", "remembered PIN used when preferences are empty")
+assert(req("disarm", "9999") == "rejected", "remembered PIN still checked")
+-- a new PIN in the settings replaces the remembered one
+dev.preferences = { disarmPin = "5678" }
+life.infoChanged(nil, dev)
+assert(req("disarm", "1234") == "rejected", "old PIN no longer valid")
+assert(req("disarm", "5678") == "disarm", "new PIN")
+-- PIN deleted in the app -> HA disarm off, the remembered one is dropped too
+dev.preferences = {}
+life.infoChanged(nil, dev, "infoChanged", { old_st_store = { preferences = { disarmPin = "5678" } } })
+assert(req("disarm", "5678") == "rejected", "deleted PIN must not work")
 print("OK - sthm driver tests passed")

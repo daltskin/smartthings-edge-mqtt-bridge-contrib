@@ -1,0 +1,6 @@
+name: 'HA Virtual Button'
+packageKey: 'echo-button'
+permissions:
+  lan: {}
+  discovery: {}
+description: "Virtual button for Home Assistant: switch + short motion pulse, e.g. to start Alexa routines"

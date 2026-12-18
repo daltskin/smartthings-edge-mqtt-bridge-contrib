@@ -1,5 +1,5 @@
 {
-  "_comment": "Qubino Flush Shutter: ha fel/le parancs utan nem indul el a motor (0 W, a modul azonnal a celt jelenti, mert elcsuszott a belso pozicioja), a driver az ellenkezo veghelyzetbe kuldi (kalibralas), majd ujrakuldi a celt. Reszletek: qubino_guard.lua.",
+  "_comment": "Qubino Flush Shutter: ha fel/le parancs utan nem indul el a motor (0 W, a modul azonnal a celt jelenti, mert elcsuszott a belso pozicioja), a driver az ellenkezo veghelyzetbe kuldi (kalibralas), majd ujrakuldi a celt. A fali kapcsolos (a modulbol jovo SwitchMultilevel SET) veghelyzet-parancsot is figyeli. Reszletek: qubino_guard.lua.",
   "ops": [
     {
       "add": "qubino_guard.lua",
@@ -14,6 +14,11 @@
       "file": "src/window-treatment-venetian/qubino-flush-shutter/init.lua",
       "old": "      [capabilities.windowShade.commands.close.NAME] = close\n    },\n",
       "new": "      [capabilities.windowShade.commands.close.NAME] = close,\n      [capabilities.windowShade.commands.pause.NAME] = function(driver, device, cmd)\n        stb_guard.cancel(device)\n        device:send_to_component(SwitchMultilevel:StopLevelChange({}), cmd.component)\n      end\n    },\n"
+    },
+    {
+      "file": "src/window-treatment-venetian/qubino-flush-shutter/init.lua",
+      "old": "local function multilevel_set_handler(self, device, cmd)\n  local targetLevel = cmd.args.value\n",
+      "new": "local function multilevel_set_handler(self, device, cmd)\n  stb_guard.device_set(device, cmd.args.value)\n  local targetLevel = cmd.args.value\n"
     }
   ]
 }

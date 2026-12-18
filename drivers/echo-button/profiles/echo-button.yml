@@ -1,0 +1,10 @@
+name: echo-button
+components:
+  - id: main
+    capabilities:
+      - id: switch
+        version: 1
+      - id: motionSensor
+        version: 1
+    categories:
+      - name: Switch

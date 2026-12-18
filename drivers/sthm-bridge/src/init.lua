@@ -56,14 +56,39 @@ local function reject(device, reason)
   emit_request(device, "rejected")
 end
 
+-- The PIN from the device settings. The hub has been seen running the device without its
+-- preferences (the app and the cloud showed the PIN, the driver got nil), so a PIN seen once
+-- is also kept in a persistent field and used when the preferences come without it.
+-- It never leaves the hub; only its presence / length is logged.
+local function remember_pin(device, why)
+  local pin = device.preferences and device.preferences.disarmPin
+  if type(pin) == "string" and pin ~= "" then
+    device:set_field("disarm_pin", pin, { persist = true })
+    -- warn on purpose: only warn/error lines reach HA (sensor.st_bridge_sthm_last_log)
+    log.warn("[sthm] " .. why .. ": disarm PIN in the settings (" .. #pin .. " chars)")
+  else
+    local kept = device:get_field("disarm_pin")
+    log.warn("[sthm] " .. why .. ": no disarm PIN in the settings"
+      .. (kept and " (using the remembered one)" or " and none remembered"))
+  end
+end
+
+local function current_pin(device)
+  local pin = device.preferences and device.preferences.disarmPin
+  if type(pin) == "string" and pin ~= "" then return pin end
+  local kept = device:get_field("disarm_pin")
+  if type(kept) == "string" and kept ~= "" then return kept end
+  return nil
+end
+
 local function send_request(_, device, command)
   local args = command.args or {}
   local value = args.value or args[1]
   local code = args.code or args[2]
   if value == "disarm" then
-    local pin = device.preferences and device.preferences.disarmPin
-    if pin == nil or pin == "" then
-      return reject(device, "no disarm PIN set in the device settings")
+    local pin = current_pin(device)
+    if pin == nil then
+      return reject(device, "no disarm PIN set in the device settings (re-save it in the app)")
     end
     local now = os.time()
     if (device:get_field("locked_until") or 0) > now then
@@ -93,6 +118,18 @@ local driver = Driver("sthm", {
     init = function(_, device)
       device:online()
       device:emit_event(req.request("none"))
+      remember_pin(device, "init")
+    end,
+    infoChanged = function(_, device, _event, args)
+      -- PIN deleted in the app (it was there before, now empty): HA disarm is switched off
+      local old = args and args.old_st_store and args.old_st_store.preferences or {}
+      local new = device.preferences and device.preferences.disarmPin
+      if type(old.disarmPin) == "string" and old.disarmPin ~= "" and (new == nil or new == "") then
+        device:set_field("disarm_pin", nil, { persist = true })
+        log.warn("[sthm] disarm PIN deleted in the settings: disarm from HA is off")
+        return
+      end
+      remember_pin(device, "settings changed")
     end,
   },
   capability_handlers = {

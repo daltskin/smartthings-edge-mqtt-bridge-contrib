@@ -38,8 +38,9 @@ local function new_device(level)
   function d:send(m) self.sent[#self.sent + 1] = m; if self.on_send then self:on_send(m) end end
   function d:get_latest_state(comp, cap, attr) if cap == "windowShadeLevel" then return self.level end end
   function d:emit(cap, attr, v)
+    local prev = cap == "windowShadeLevel" and self.level or nil
     if cap == "windowShadeLevel" then self.level = v end
-    hook(self, "main", cap, attr, v)
+    hook(self, "main", cap, attr, v, prev)
   end
   return d
 end
@@ -174,5 +175,246 @@ do
   M.cancel(d); local before = #d.sent; advance(90)
   assert(#d.sent == before, "nothing after cancel")
   print("ok 5: pause cancels")
+end
+-- Fali kapcsolós modul: hibás állapotban (belső pozíció 99, valójában lent) a fel-nyomásra a modul
+-- SET 99-et küld a hubnak és azonnal 99-et jelent, a motor áll. A hívó dönti el a sorrendet.
+local function wall_device(report_first)
+  local d = new_device(0)
+  local believed = 99
+  function d:press(v)
+    local function rep() if v == 99 and believed == 99 then self:emit("windowShadeLevel", "shadeLevel", 100) end end
+    if report_first then rep(); M.device_set(self, v == 99 and 255 or v) else M.device_set(self, v == 99 and 255 or v); rep() end
+  end
+  function d:on_send(m)
+    if m.kind == "Set" then
+      local v = m.args.value
+      if v == 99 and believed == 99 then
+        self:emit("windowShadeLevel", "shadeLevel", 100)
+      elseif v == 0 and believed == 99 then
+        d.thread:call_with_delay(5, function() believed = 0; self:emit("windowShadeLevel", "shadeLevel", 0) end)
+      elseif v == 99 and believed == 0 then
+        self.moving = true
+        self:emit("powerMeter", "power", 130); self:emit("windowShade", "windowShade", "opening")
+        d.thread:call_with_delay(23, function()
+          believed = 99; self.moving = false
+          self:emit("powerMeter", "power", 0); self:emit("windowShadeLevel", "shadeLevel", 100)
+        end)
+      end
+      -- a hub-parancs visszhangja (ha a modul ilyenkor is SET-et küldene): nem indíthat új őrzést
+      M.device_set(self, v)
+    elseif m.kind == "MeterGet" then
+      self:emit("powerMeter", "power", self.moving and 130 or 0)
+    end
+  end
+  return d
+end
+
+-- 7) + 8) Fali kapcsoló, hibás eset (a hamis jelentés a SET előtt, ill. után): kalibrál, felhúzza.
+for _, report_first in ipairs({ true, false }) do
+  timers, warns, M.states, M.last_change, M.last_cmd_t, M.last_run_t = {}, {}, {}, {}, {}, {}
+  local d = wall_device(report_first)
+  d:press(99)
+  advance(3)
+  assert(kinds(d):find("^MeterGet Set%(0%)"), "fast recovery from wall press: " .. kinds(d))
+  advance(60)
+  assert(kinds(d):find("Set%(0%).*Set%(99%)"), "resend: " .. kinds(d))
+  assert(M.states[d.id] == nil and d.level == 100, "shutter up")
+  local w = table.concat(warns, "\n")
+  assert(w:find("kapcsolóról nem indult el") and w:find("újraküldés után elindult"), w)
+  print("ok " .. (report_first and 7 or 8) .. ": wall press failure (report " .. (report_first and "before" or "after") .. " SET)\n" .. w)
+end
+
+-- 9) Fali kapcsoló, rendes mozgás: nem nyúl hozzá, csak naplózza, hogy elindult.
+do
+  timers, warns, M.states, M.last_change, M.last_cmd_t, M.last_run_t = {}, {}, {}, {}, {}, {}
+  local d = new_device(0)
+  M.device_set(d, 255)
+  d:emit("powerMeter", "power", 120); d:emit("windowShade", "windowShade", "opening")
+  advance(30)
+  assert(#d.sent == 0 and M.states[d.id] == nil, kinds(d))
+  assert(table.concat(warns):find("kapcsolóról 0 %-> 99: elindult"), table.concat(warns))
+  print("ok 9: wall press normal")
+end
+
+-- 10) Köztes szint (megállítás), kis elmozdulás, futó őrzés alatti SET: nem figyel / nem írja felül.
+do
+  timers, warns, M.states, M.last_change, M.last_cmd_t, M.last_run_t = {}, {}, {}, {}, {}, {}
+  local d = new_device(0)
+  M.device_set(d, 40); assert(M.states[d.id] == nil, "mid level ignored")
+  d.level = 90; M.device_set(d, 99); assert(M.states[d.id] == nil, "small move ignored")
+  d.level = 0; M.commanded(d, 99); local s = M.states[d.id]
+  M.device_set(d, 0); assert(M.states[d.id] == s, "running guard kept")
+  print("ok 10: wall SET ignored cases")
+end
+
+-- 11) 2026-11-15 10:23: fali fel-nyomás hibás állapotban, a kalibráló menet a 8 s-os ellenőrzésen túl
+--     tart (a modul 10 s-mal jelent). A régi kör időzítője nem szakíthatja félbe; a kalibráló
+--     menetben a modul a célszintet a teljesítmény-esemény ELŐTT jelenti (mozgás közben), ezt nem
+--     vehetjük véghelyzetnek. A sikeres felhúzás végén érkező modul-SET nem indíthat új őrzést.
+do
+  timers, warns, M.states, M.last_change, M.last_cmd_t, M.last_run_t = {}, {}, {}, {}, {}, {}
+  local d = new_device(0)
+  local believed = 99
+  function d:on_send(m)
+    if m.kind == "Set" then
+      local v = m.args.value
+      if v == 0 and believed == 99 then
+        -- a modul azt hiszi, fent van: a relé lefelé jár (a redőny már lent van), 10 s múlva kalibrál
+        d.thread:call_with_delay(10, function() believed = 0; self:emit("windowShadeLevel", "shadeLevel", 0) end)
+      elseif v == 99 and believed == 0 then
+        -- valódi menet: az upstream driver előbb a célszintet, utána a teljesítményt adja ki
+        self.moving = true
+        self:emit("windowShade", "windowShade", "opening"); self:emit("windowShadeLevel", "shadeLevel", 99)
+        self:emit("powerMeter", "power", 126)
+        d.thread:call_with_delay(23, function()
+          believed = 99; self.moving = false
+          self:emit("powerMeter", "power", 0); self:emit("windowShadeLevel", "shadeLevel", 100)
+          -- a modul a menet végén SET-et küld (nem kapcsolónyomás)
+          d.thread:call_with_delay(2, function() M.device_set(self, 99) end)
+        end)
+      end
+    elseif m.kind == "MeterGet" then
+      self:emit("powerMeter", "power", self.moving and 126 or 0)
+    end
+  end
+  d:emit("windowShadeLevel", "shadeLevel", 100); M.device_set(d, 255)
+  advance(120)
+  local k = kinds(d)
+  local sets = {}; for v in k:gmatch("Set%((%d+)%)") do sets[#sets + 1] = v end
+  assert(table.concat(warns):find("kapcsolóról nem indult el"), table.concat(warns, " | "))
+  assert(table.concat(sets, ",") == "0,99", "egy kalibrálás, egy felhúzás, semmi más: " .. k)
+  assert(d.level == 100 and M.states[d.id] == nil, "fent")
+  local w = table.concat(warns, "\n")
+  assert(not w:find("sem indult el") and w:find("újraküldés után elindult"), w)
+  print("ok 11: 2026-11-15 regression\n" .. w)
+end
+
+-- 12) Kalibráló menet, amelyben a motor ténylegesen jár (a modul a célszintet azonnal jelenti):
+--     csak a menet végén (0 W + véghelyzet) küldi újra a célt.
+do
+  timers, warns, M.states, M.last_change, M.last_cmd_t, M.last_run_t = {}, {}, {}, {}, {}, {}
+  local d = new_device(0)
+  function d:on_send(m)
+    if m.kind == "Set" and m.args.value == 0 and not self.down then
+      self.down = true; self.moving = true
+      self:emit("windowShade", "windowShade", "closing"); self:emit("windowShadeLevel", "shadeLevel", 0)
+      self:emit("powerMeter", "power", 107)
+      d.thread:call_with_delay(20, function() self.moving = false; self:emit("powerMeter", "power", 0) end)
+    elseif m.kind == "MeterGet" then
+      self:emit("powerMeter", "power", self.moving and 107 or 0)
+    end
+  end
+  M.commanded(d, 99); d:emit("windowShadeLevel", "shadeLevel", 100); advance(3)
+  assert(kinds(d):find("Set%(0%)$"), "recovery started: " .. kinds(d))
+  advance(15)
+  assert(not kinds(d):find("Set%(99%)"), "no resend while the motor runs: " .. kinds(d))
+  advance(10)
+  assert(kinds(d):find("Set%(0%).*Set%(99%)"), "resend after the run: " .. kinds(d))
+  print("ok 12: recovery waits for the motor")
+end
+
+-- 13) 2026-11-17 15:46: Bedroom Shutter esti leengedés (close), a modul 2,1 s-mal jelent hamis 0-t,
+--     0 W: ez még hibás jelentés -> felfelé kalibrál, majd újra le.
+do
+  timers, warns, M.states, M.last_change, M.last_cmd_t, M.last_run_t = {}, {}, {}, {}, {}, {}
+  local d = new_device(100)
+  local believed = 0 -- a modul azt hiszi, lent van (valójában fent)
+  function d:on_send(m)
+    if m.kind == "Set" then
+      local v = m.args.value
+      if v == 0 and believed == 0 then
+        d.thread:call_with_delay(2.1, function() self:emit("windowShadeLevel", "shadeLevel", 0) end)
+      elseif v == 99 and believed == 0 then
+        d.thread:call_with_delay(5, function() believed = 99; self:emit("windowShadeLevel", "shadeLevel", 100) end)
+      elseif v == 0 and believed == 99 then
+        self.moving = true
+        self:emit("windowShade", "windowShade", "closing"); self:emit("windowShadeLevel", "shadeLevel", 0)
+        self:emit("powerMeter", "power", 130)
+        d.thread:call_with_delay(23, function() believed = 0; self.moving = false; self:emit("powerMeter", "power", 0) end)
+      end
+    elseif m.kind == "MeterGet" then
+      self:emit("powerMeter", "power", self.moving and 130 or 0)
+    end
+  end
+  M.commanded(d, 0); d:send({ kind = "Set", args = { value = 0 } })
+  advance(90)
+  local k = kinds(d)
+  local sets = {}; for v in k:gmatch("Set%((%d+)%)") do sets[#sets + 1] = v end
+  assert(table.concat(sets, ",") == "0,99,0", "le, kalibrálás fel, újra le: " .. k)
+  local w = table.concat(warns, " | ")
+  assert(w:find("parancsra nem indult el") and w:find("újraküldés után elindult"), w)
+  print("ok 13: 2026-11-17 bedroom close, fake report after 2.1 s")
+end
+
+-- 14) 2026-11-22 07:35: fali fel-nyomás hibás állapotban; a kalibrálás 7,5 s-mal ér véget, így az
+--     újraküldés (+1 s) az első kör 8 s-os ellenőrzése UTÁN menne. Az ellenőrzés nem zárhatja le.
+do
+  timers, warns, M.states, M.last_change, M.last_cmd_t, M.last_run_t = {}, {}, {}, {}, {}, {}
+  local d = new_device(0)
+  local believed = 99
+  function d:on_send(m)
+    if m.kind == "Set" then
+      local v = m.args.value
+      if v == 0 and believed == 99 then
+        -- a kalibráló menet vége 1,5 + 6 = 7,5 s-mal: az újraküldés 8,5 s-kor, a 8 s-os ellenőrzés közte
+        d.thread:call_with_delay(6, function() believed = 0; self:emit("windowShadeLevel", "shadeLevel", 0) end)
+      elseif v == 99 and believed == 0 then
+        self.moving = true
+        self:emit("windowShade", "windowShade", "opening"); self:emit("windowShadeLevel", "shadeLevel", 99)
+        self:emit("powerMeter", "power", 130)
+        d.thread:call_with_delay(22, function()
+          believed = 99; self.moving = false
+          self:emit("powerMeter", "power", 0); self:emit("windowShadeLevel", "shadeLevel", 100)
+        end)
+      end
+    elseif m.kind == "MeterGet" then
+      self:emit("powerMeter", "power", self.moving and 130 or 0)
+    end
+  end
+  M.device_set(d, 255); d:emit("windowShadeLevel", "shadeLevel", 100)
+  advance(90)
+  local k = kinds(d)
+  local sets = {}; for v in k:gmatch("Set%((%d+)%)") do sets[#sets + 1] = v end
+  assert(table.concat(sets, ",") == "0,99", "kalibrálás, majd újraküldés: " .. k .. " | " .. table.concat(warns, " | "))
+  assert(d.level == 100 and not table.concat(warns):find("sem indult el"), table.concat(warns, " | "))
+  print("ok 14: 2026-11-22 resend not cancelled by the first round's check")
+end
+
+-- 15) 2026-12-15 15:10: esti leengedés (lámpa), a modul azt hiszi, lent van (valójában fent). Le-parancsra
+--     azonnal 0-t jelent; a kalibráló fel-parancsra ~1 s-mal 100-at jelent (a relé még jár), a
+--     kalibráló kattanás csak 5 s-mal jön. A kattanás előtt újraküldött le-parancs hatástalan.
+do
+  timers, warns, M.states, M.last_change, M.last_cmd_t, M.last_run_t = {}, {}, {}, {}, {}, {}
+  local d = new_device(100)
+  local believed, cal_at = 0, nil
+  function d:on_send(m)
+    if m.kind == "Set" then
+      local v = m.args.value
+      if v == 99 and believed == 0 then
+        cal_at = now + 5 -- a relé 5 s-ig jár, utána kalibrál
+        d.thread:call_with_delay(1, function() self:emit("windowShadeLevel", "shadeLevel", 100) end)
+        d.thread:call_with_delay(5, function() believed = 99 end)
+      elseif v == 0 and believed == 0 then
+        self:emit("windowShadeLevel", "shadeLevel", 0) -- hamis azonnali "lent"
+      elseif v == 0 and believed == 99 then
+        self.moving = true
+        self:emit("windowShade", "windowShade", "closing"); self:emit("windowShadeLevel", "shadeLevel", 0)
+        self:emit("powerMeter", "power", 129)
+        d.thread:call_with_delay(23, function() believed = 0; self.moving = false; self:emit("powerMeter", "power", 0) end)
+      end
+    elseif m.kind == "Get" then
+      self:emit("windowShadeLevel", "shadeLevel", believed == 99 and 100 or self.level)
+    elseif m.kind == "MeterGet" then
+      self:emit("powerMeter", "power", self.moving and 129 or 0.4)
+    end
+  end
+  M.commanded(d, 0); d:send({ kind = "Set", args = { value = 0 } })
+  advance(90)
+  local k = kinds(d)
+  local sets = {}; for v in k:gmatch("Set%((%d+)%)") do sets[#sets + 1] = v end
+  assert(table.concat(sets, ",") == "0,99,0", "le, kalibrálás fel, újra le: " .. k)
+  local w = table.concat(warns, " | ")
+  assert(w:find("újraküldés után elindult") and not w:find("sem indult el"), w)
+  print("ok 15: 2026-12-15 early end report during calibration ignored")
 end
 print("ALL OK")

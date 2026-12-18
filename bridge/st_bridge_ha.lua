@@ -8,6 +8,8 @@ local ha = {}
 -- checks the disarm PIN). Alexa / Google do not know them.
 ha.STHM_CAP = "advancelegend34283.sthmState"
 ha.STHM_REQ = "advancelegend34283.sthmRequest"
+-- Custom capability of the washer-bridge driver: Samsung washer state, set by SmartThings rules.
+ha.WASHER_CAP = "advancelegend34283.washerMirror"
 
 -- HA uses the device name for an entity only if "name" is JSON null (omitted = "MQTT Light").
 -- Lua tables cannot hold nil, so this sentinel is replaced with null after json.encode.
@@ -42,6 +44,7 @@ local STATE_ATTRS = {
   signalStrength = { "lqi", "rssi" },
   [ha.STHM_CAP] = { "sthmState" },
   [ha.STHM_REQ] = { "request" },
+  [ha.WASHER_CAP] = { "machineState", "jobState", "completionTime" },
 }
 
 function ha.state_attributes(cap_id)
@@ -267,6 +270,19 @@ function ha.discovery(device, opts)
           state_topic = st .. "/" .. ha.STHM_REQ .. "/request",
         })
       end
+    end
+
+    if has(comp, ha.WASHER_CAP) then
+      local base = st .. "/" .. ha.WASHER_CAP .. "/"
+      add("sensor", "washer_machine", {
+        name = "machine state" .. suffix, icon = "mdi:washing-machine", state_topic = base .. "machineState",
+      })
+      add("sensor", "washer_job", {
+        name = "job state" .. suffix, icon = "mdi:washing-machine", state_topic = base .. "jobState",
+      })
+      add("sensor", "washer_completion", {
+        name = "completion time" .. suffix, device_class = "timestamp", state_topic = base .. "completionTime",
+      })
     end
 
     if has(comp, "refresh") and comp_id == "main" then

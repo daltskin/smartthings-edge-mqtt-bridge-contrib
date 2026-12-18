@@ -12,3 +12,5 @@ vendor/Edge-Drivers-Beta/zigbee-motion-sensor-v4
 vendor/Edge-Drivers-Beta/zigbee-contact-mc-v3
 vendor/Edge-Drivers-Beta/zwave-drivers/Z-Wave Switch and Childs Mc/zwave-switch-mc-v4-childs-edge-config
 drivers/sthm-bridge
+drivers/washer-bridge
+drivers/echo-button

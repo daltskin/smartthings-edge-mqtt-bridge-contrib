@@ -1,0 +1,6 @@
+name: 'Washer mirror'
+packageKey: 'washer-mirror'
+permissions:
+  lan: {}
+  discovery: {}
+description: "Samsung washer state mirrored to Home Assistant over MQTT"

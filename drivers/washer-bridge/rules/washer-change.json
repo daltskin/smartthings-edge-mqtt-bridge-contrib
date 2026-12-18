@@ -1,0 +1,137 @@
+{
+  "name": "Washer mirror: change",
+  "actions": [
+    {
+      "if": {
+        "changes": {
+          "operand": {
+            "device": {
+              "devices": [
+                "<WASHER_DEVICE_ID>"
+              ],
+              "component": "main",
+              "capability": "washerOperatingState",
+              "attribute": "machineState"
+            }
+          }
+        },
+        "then": [
+          {
+            "command": {
+              "devices": [
+                "<MIRROR_DEVICE_ID>"
+              ],
+              "commands": [
+                {
+                  "component": "main",
+                  "capability": "advancelegend34283.washerMirror",
+                  "command": "setMachineState",
+                  "arguments": [
+                    {
+                      "device": {
+                        "devices": [
+                          "<WASHER_DEVICE_ID>"
+                        ],
+                        "component": "main",
+                        "capability": "washerOperatingState",
+                        "attribute": "machineState"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "changes": {
+          "operand": {
+            "device": {
+              "devices": [
+                "<WASHER_DEVICE_ID>"
+              ],
+              "component": "main",
+              "capability": "washerOperatingState",
+              "attribute": "washerJobState"
+            }
+          }
+        },
+        "then": [
+          {
+            "command": {
+              "devices": [
+                "<MIRROR_DEVICE_ID>"
+              ],
+              "commands": [
+                {
+                  "component": "main",
+                  "capability": "advancelegend34283.washerMirror",
+                  "command": "setJobState",
+                  "arguments": [
+                    {
+                      "device": {
+                        "devices": [
+                          "<WASHER_DEVICE_ID>"
+                        ],
+                        "component": "main",
+                        "capability": "washerOperatingState",
+                        "attribute": "washerJobState"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "changes": {
+          "operand": {
+            "device": {
+              "devices": [
+                "<WASHER_DEVICE_ID>"
+              ],
+              "component": "main",
+              "capability": "washerOperatingState",
+              "attribute": "completionTime"
+            }
+          }
+        },
+        "then": [
+          {
+            "command": {
+              "devices": [
+                "<MIRROR_DEVICE_ID>"
+              ],
+              "commands": [
+                {
+                  "component": "main",
+                  "capability": "advancelegend34283.washerMirror",
+                  "command": "setCompletionTime",
+                  "arguments": [
+                    {
+                      "device": {
+                        "devices": [
+                          "<WASHER_DEVICE_ID>"
+                        ],
+                        "component": "main",
+                        "capability": "washerOperatingState",
+                        "attribute": "completionTime"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

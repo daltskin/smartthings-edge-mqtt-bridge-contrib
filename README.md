@@ -59,6 +59,8 @@ driver (different package key), so you can switch devices one by one and switch 
 | Z-Wave Switch and Child Mc | Mariano `zwave-switch-mc-v4-childs-edge-config` | Qubino Flush 1/2 relays (2 channels) |
 | STHM Bridge | own driver | SmartThings Home Monitor state + arming from HA (see below) |
 | HA Motion Mirror | own driver | Home Assistant motion sensors as local SmartThings devices (see below) |
+| Washer mirror | own driver | Samsung washer state from SmartThings rules, no API calls (see below) |
+| HA Virtual Button | own driver | switch + 5 s motion pulse: HA → Alexa routines, or cloud device → HA (see below) |
 
 Small fixes on top of upstream are in `patches/` (for example: original Xiaomi `lumi.sensor_motion`
 support, GLEDOPTO GL-C-007 white channel, Qubino 2-channel relay false "on" reports, Qubino Flush
@@ -156,6 +158,49 @@ stmirror/<key>/motion   "active" / "inactive"
 The devices only have the standard `motionSensor` capability, so they cannot be switched from
 anywhere: only HA changes them. The driver needs one device to start: create a hub-local virtual device
 with this driver once, and delete it after the mirrored devices appear.
+
+### Cloud-only devices without the SmartThings API
+
+Since the free SmartThings API tier became very limited, the Home Assistant SmartThings
+integration can run out of quota (`quota_exceeded`), and every cloud entity goes unavailable.
+Devices that only exist in the SmartThings cloud (Wi-Fi appliances, cloud-to-cloud devices,
+virtual devices that Alexa routines use) can still reach Home Assistant without any API call:
+
+**SmartThings rule → hub-local virtual device (own driver) → MQTT → Home Assistant.**
+
+Rules made with the Rules API keep running without the HA integration. The two drivers below are
+the "receiving end" on the hub. Example rules are in the `rules/` folder of each driver. Replace the
+`<…>` placeholders with your device ids (`smartthings devices`), then:
+`smartthings rules:create -l <locationId> -i rule.json`.
+
+Creating the device: install the driver, then *Add device → Scan nearby* in the SmartThings app
+creates one device. Or create it with the virtual devices API (`executionTarget: LOCAL`, this
+driver), like the STHM device. Then set the broker in its settings as above.
+
+#### Washer mirror
+
+One virtual device with the custom capability `advancelegend34283.washerMirror`
+(`machineState`, `jobState`, `completionTime`). `rules/washer-change.json` copies the
+`washerOperatingState` attributes of a Samsung washer to it on every change, and
+`rules/washer-hourly-sync.json` copies them once an hour in case a change was missed.
+In Home Assistant you get `sensor.<name>_machine_state`, `_job_state` and `_completion_time`.
+A rule can pass another device's attribute as a command argument (`{"device": {…}}`), so one rule
+action per attribute is enough. Right after a new capability is created, rules may reject it with
+"invalid capability" for a few minutes.
+
+Tested with a Samsung WW90K6414QW (TP6X_WW6500), which has no usable local API.
+
+#### HA Virtual Button
+
+A virtual device with `switch` and `motionSensor`. Turning it on reports motion for 5 s, then it
+releases itself; a new press extends the pulse. Two uses:
+
+- **HA → Alexa / SmartThings**: HA turns on `switch.<name>`, an Alexa routine starts on the
+  motion, or `rules/pass-press-on.json` presses another SmartThings device.
+- **Cloud device → HA**: `rules/cloud-motion-to-ha.json` presses the button when a cloud motion
+  sensor (e.g. an alarm panel connected cloud-to-cloud) reports `active`, and HA sees
+  `binary_sensor.<name>_motion`. Only the start of the motion is passed, so on/off events that the
+  cloud delivers out of order cannot leave it stuck "on".
 
 ## Building from source
 

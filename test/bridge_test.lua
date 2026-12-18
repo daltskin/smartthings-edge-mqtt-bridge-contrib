@@ -251,6 +251,22 @@ handled = {}
 msg("stbc/dev-6/main/advancelegend34283.sthmState/setSthmState", "disarmed")
 assert(#handled == 0, "sthm state must not be settable over MQTT")
 
+-- washer mirror (custom capability) -> three read-only sensors
+local wm = new_device("dev-w", "Washer mirror", { "advancelegend34283.washerMirror" })
+driver.lifecycle_dispatcher:dispatch(driver, wm, "added")
+pubs = publishes()
+assert(find(pubs, "homeassistant/sensor/stb_dev-w_main_washer_machine/config"), "washer machine sensor missing")
+assert(find(pubs, "homeassistant/sensor/stb_dev-w_main_washer_job/config"), "washer job sensor missing")
+local wc = json.decode(find(pubs, "homeassistant/sensor/stb_dev-w_main_washer_completion/config").payload)
+assert(wc.device_class == "timestamp")
+wm:emit_component_event(wm.profile.components.main,
+  { capability = { ID = "advancelegend34283.washerMirror" }, attribute = { NAME = "machineState" }, value = { value = "pause" } })
+local ws = find(publishes(), "stb/dev-w/main/advancelegend34283.washerMirror/machineState")
+assert(ws and ws.retain and ws.payload == "pause", "washer state not published")
+handled = {}
+msg("stbc/dev-w/main/advancelegend34283.washerMirror/setMachineState", "run")
+assert(#handled == 0, "washer state must not be settable over MQTT")
+
 -- STHM request (arm/disarm from HA) -> alarm panel; payload object -> positional args
 local sthm2 = new_device("dev-7", "STHM", { "advancelegend34283.sthmState", "advancelegend34283.sthmRequest" })
 driver.lifecycle_dispatcher:dispatch(driver, sthm2, "added")
@@ -376,6 +392,21 @@ do
   delayed[2].fn() -- still "on": no effect
   assert(#handled == 3 and handled[3].command == "off", "not resent")
   assert(#delayed == 2, "resend must not schedule another check")
+  -- the lib converts positional args to named ones in place: the resend must still carry the level
+  local drv = bridge.driver
+  local orig_handle = drv.handle_capability_command
+  drv.handle_capability_command = function(d, device, cmd, quiet)
+    handled[#handled + 1] = { command = cmd.command, level = cmd.args[1] }
+    cmd.positional_args, cmd.args = cmd.args, { level = cmd.args[1] }
+  end
+  handled = {}
+  lamp._state.main.switch.switch = "off"
+  msg("stbc/dev-1/main/switchLevel/setLevel", "80")
+  last_delayed = delayed[#delayed]
+  last_delayed.fn() -- still "off": resent
+  assert(#handled == 2 and handled[2].command == "setLevel" and handled[2].level == 80,
+    "resent setLevel lost its level")
+  drv.handle_capability_command = orig_handle
   lamp.thread.call_with_delay = orig
 end
 

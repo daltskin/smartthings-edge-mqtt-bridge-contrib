@@ -1,0 +1,41 @@
+{
+  "name": "HA button: pass on",
+  "actions": [
+    {
+      "if": {
+        "equals": {
+          "left": {
+            "device": {
+              "devices": [
+                "<BUTTON_DEVICE_ID>"
+              ],
+              "component": "main",
+              "capability": "switch",
+              "attribute": "switch"
+            }
+          },
+          "right": {
+            "string": "on"
+          }
+        },
+        "then": [
+          {
+            "command": {
+              "devices": [
+                "<TARGET_DEVICE_ID>"
+              ],
+              "commands": [
+                {
+                  "component": "main",
+                  "capability": "switch",
+                  "command": "on",
+                  "arguments": []
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
