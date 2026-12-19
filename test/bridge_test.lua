@@ -407,6 +407,17 @@ do
   assert(#handled == 2 and handled[2].command == "setLevel" and handled[2].level == 80,
     "resent setLevel lost its level")
   drv.handle_capability_command = orig_handle
+  -- quick off -> on within 3 s: the check of the "off" is superseded, nothing is resent
+  -- (the old check saw the newer "on" and resent "off": the lamp blinked off/on twice)
+  handled, delayed = {}, {}
+  lamp._state.main.switch.switch = "on"
+  msg("stbc/dev-1/main/switch/cmd", "off")
+  lamp._state.main.switch.switch = "off"
+  msg("stbc/dev-1/main/switch/cmd", "on")
+  lamp._state.main.switch.switch = "on"
+  assert(#handled == 2 and #delayed == 2, "both commands must be dispatched and checked")
+  delayed[1].fn(); delayed[2].fn()
+  assert(#handled == 2, "superseded check resent a stale command")
   lamp.thread.call_with_delay = orig
 end
 

@@ -31,6 +31,7 @@ local bridge = {
   last_seen = {}, -- device_id -> os.time() of its last emitted event (availability)
   probed = {},    -- device_id -> os.time() of the last refresh sent to a silent device
   offline = {},   -- device_id -> true while reported unavailable to HA
+  cmd_seq = {},   -- "device_id/component" -> counter of on/off/level commands (verify check)
   skip_discovery = nil, -- own drivers: fn(device) -> true = no HA entities for this device
 }
 
@@ -345,8 +346,16 @@ local function on_message(topic, payload)
   elseif cap_id == "switchLevel" and cmd_name == "setLevel" and type(args[1]) == "number" then
     want = args[1] > 0 and "on" or "off"
   end
-  if want and device:get_latest_state(comp_id, "switch", "switch") ~= want then
+  if want then
+    -- every on/off/level command supersedes the pending check of the previous one: a quick
+    -- off -> on from HA must not resend the "off" when its check sees the newer "on" state
+    -- (that resend switched the lamp off and on once more)
+    local key = dev_id .. "/" .. comp_id
+    local seq = (bridge.cmd_seq[key] or 0) + 1
+    bridge.cmd_seq[key] = seq
+    if device:get_latest_state(comp_id, "switch", "switch") == want then return end
     device.thread:call_with_delay(CMD_VERIFY_S, function()
+      if bridge.cmd_seq[key] ~= seq then return end
       local now = device:get_latest_state(comp_id, "switch", "switch")
       if now ~= want then
         log.warn(string.format("[st_bridge] %s: %s.%s had no effect in %ds (switch=%s), sending again",

@@ -97,6 +97,8 @@ def main(argv):
                 f.write_text(t.replace(op["old"], op["new"]), encoding="utf-8", newline="\n")
             patched += 1
 
+    sanitize_profiles(out / "profiles")
+
     # 1. config.yml
     label = "MQTT Bridge" if public else "ST Bridge"
     cfg_text = re.sub(r"^(name:\s*)(['\"]?)(.+?)\2\s*$", lambda mm: f"{mm.group(1)}'{mm.group(3)} ({label})'",
@@ -201,6 +203,51 @@ BROKER_PREFS = [
 
 
 NL, TAB, CR = chr(10), chr(9), chr(13)  # (sortores / tab / CR -- escape nelkul)
+
+
+def sanitize_profiles(profiles_dir):
+    """Upstream-profilok, amelyeket a SmartThings feltolto mar nem fogad el (2026-12):
+    - `label: " "` (ures komponens-cimke): a szerver "Component label cannot be blank"-kel elutasitja
+      -> a sort elhagyjuk (upstream is igy javitotta);
+    - tobbsoros, idezojeles szoveg, amelynek folytatosora kevesbe van behuzva, mint a kulcsa
+      (pl. inovelli `description: "...` / `  Default=25 ..."`): a CLI YAML-olvasoja "deficient
+      indentation"-nel megall -> a folytatosort a kulcs ala huzzuk be (a szoveg tartalma nem valtozik,
+      a sortores szokozze olvad, mint eddig)."""
+    if not profiles_dir.is_dir():
+        return
+    for f in sorted(profiles_dir.glob("*.y*ml")):
+        text = f.read_text(encoding="utf-8").replace(CR + NL, NL)
+        out, open_indent = [], None
+        for line in text.split(NL):
+            if open_indent is not None:  # nyitott "..." szoveg folytatosora
+                stripped = line.lstrip(" ")
+                if stripped and len(line) - len(stripped) <= open_indent:
+                    line = " " * (open_indent + 2) + stripped
+                if line.replace(chr(92) + '"', "").count('"') % 2 == 1:
+                    open_indent = None
+                out.append(line)
+                continue
+            if re.match(r'^\s*-?\s*label:\s*["\']\s*["\']\s*$', line):
+                if re.match(r"^\s*-\s", line):  # "- label: ' '" a lista-elem elso sora: a kovetkezo kapja a "-"-t
+                    out.append(None)
+                continue
+            m = re.match(r'^(\s*)(?:-\s+)?[\w-]+:\s*"', line)
+            if m and line.replace(chr(92) + '"', "").count('"') % 2 == 1:
+                open_indent = len(line) - len(line.lstrip(" -")) if line.lstrip().startswith("-") else len(m.group(1))
+            out.append(line)
+        # "- label: ' '" utan a kovetkezo (behuzottabb) sor lesz a lista-elem eleje
+        fixed = []
+        for i, line in enumerate(out):
+            if line is None:
+                continue
+            if i > 0 and out[i - 1] is None:
+                s = line.lstrip(" ")
+                line = " " * max(len(line) - len(s) - 2, 0) + "- " + s
+            fixed.append(line)
+        new = NL.join(fixed)
+        if new != text:
+            yaml.safe_load(new.replace(TAB, "  "))
+            f.write_text(new, encoding="utf-8", newline=NL)
 
 
 def add_broker_preferences(profiles_dir):
